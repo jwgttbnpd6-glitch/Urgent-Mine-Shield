@@ -1,38 +1,68 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
-
-// modify the interface with any CRUD methods
-// you might need
+import { db } from "./db";
+import {
+  wallets, transactions,
+  type Wallet,
+  type Transaction
+} from "@shared/schema";
+import { eq, sql, desc } from "drizzle-orm";
+import { randomBytes } from "crypto";
 
 export interface IStorage {
-  getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  // Wallet
+  getWallet(userId: string): Promise<Wallet | undefined>;
+  createWallet(userId: string): Promise<Wallet>;
+  updateBalance(walletId: number, amountChange: string): Promise<Wallet>;
+  
+  // Transaction
+  createTransaction(walletId: number, type: string, amount: string, recipient?: string): Promise<Transaction>;
+  getTransactions(walletId: number): Promise<Transaction[]>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
+export class DatabaseStorage implements IStorage {
+  async getWallet(userId: string): Promise<Wallet | undefined> {
+    const [wallet] = await db.select().from(wallets).where(eq(wallets.userId, userId));
+    return wallet;
   }
 
-  async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+  async createWallet(userId: string): Promise<Wallet> {
+    const address = '0x' + randomBytes(20).toString('hex');
+    const [wallet] = await db.insert(wallets).values({
+      userId,
+      address,
+      balance: "0",
+      hashrate: 0
+    }).returning();
+    return wallet;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+  async updateBalance(walletId: number, amountChange: string): Promise<Wallet> {
+    const [wallet] = await db
+      .update(wallets)
+      .set({ 
+        balance: sql`${wallets.balance} + ${amountChange}` 
+      })
+      .where(eq(wallets.id, walletId))
+      .returning();
+    return wallet;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
-    return user;
+  async createTransaction(walletId: number, type: string, amount: string, recipient?: string): Promise<Transaction> {
+    const [tx] = await db.insert(transactions).values({
+      walletId,
+      type,
+      amount,
+      recipientAddress: recipient
+    }).returning();
+    return tx;
+  }
+
+  async getTransactions(walletId: number): Promise<Transaction[]> {
+    return await db.select()
+      .from(transactions)
+      .where(eq(transactions.walletId, walletId))
+      .orderBy(desc(transactions.timestamp))
+      .limit(50);
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
